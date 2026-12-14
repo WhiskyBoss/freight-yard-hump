@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>駝峰調車場模擬 Hump Yard Sim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#14100b;color:#f2e9da}
+header{padding:18px 16px 6px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(22px,5vw,34px)}h1 span{color:#f59e0b;font-size:.55em;display:block;letter-spacing:.12em}
+.sub{color:#cbb99c;line-height:1.6;margin:8px 0}main{max-width:1080px;margin:auto;padding:10px 14px 28px;display:grid;gap:14px}
+.card{background:#211a12;border:1px solid #453521;border-radius:16px;padding:14px}canvas{width:100%;height:auto;display:block;background:#100c07;border-radius:12px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}label{font-size:13px;color:#d8c6a8;display:grid;gap:6px}
+input[type=range],select{width:100%;accent-color:#f59e0b}select{background:#171208;color:#f2e9da;border:1px solid #5a4629;border-radius:8px;padding:8px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}button{background:#f59e0b;color:#241503;border:0;border-radius:999px;padding:10px 18px;font-weight:700;cursor:pointer}
+button.ghost{background:#3a2c19;color:#f2e9da}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.stat{background:#171208;border-radius:12px;padding:10px}.stat b{font-size:21px;display:block;color:#fbbf24}.stat span{font-size:12px;color:#b3a183}
+details{color:#d8c6a8;line-height:1.7}code{color:#fbbf24}footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:#9a8a6e;font-size:13px;line-height:1.7}
+.val{color:#fbbf24;font-weight:700}.log{font-size:13px;line-height:1.7;color:#d8c6a8;max-height:150px;overflow:auto}
+</style>
+</head>
+<body>
+<header>
+<h1>駝峰調車場模擬<span>HUMP YARD SIM · GRAVITY CLASSIFICATION</span></h1>
+<p class="sub">機車把貨車推上駝峰（hump）後逐輛摘放，貨車靠重力自行溜放，經減速器（retarder）控制速度、道岔分流，滑入分類線與已停放的車列連掛。太快會撞壞貨物與車鉤，太慢會停在半路（溜不動）——這正是調車場控制的核心難題。</p>
+</header>
+<main>
+<section class="card">
+<canvas id="cv" width="960" height="470" aria-label="駝峰調車場側面與分類線模擬"></canvas>
+<div style="font-size:13px;color:#cbb99c;margin-top:8px">上：縱斷面（高度誇大）與溜放中的貨車　下：三條分類線（俯視示意），右端為待連掛車列</div>
+</section>
+
+<section class="card controls">
+<label>減速器控制模式
+<select id="mode">
+<option value="auto">自動（目標連掛速度）</option>
+<option value="manual">手動強度</option>
+<option value="off">關閉（自由溜放）</option>
+</select></label>
+<label>貨車載重
+<select id="load">
+<option value="loaded">重車（80 t，阻力小）</option>
+<option value="empty">空車（24 t，阻力大）</option>
+<option value="mixed">隨機混合</option>
+</select></label>
+<label>目標連掛速度（m/s）<span class="val" id="tVal">1.2</span><input type="range" id="target" min="0.5" max="2.5" step="0.1" value="1.2"></label>
+<label>手動減速器強度（m/s²）<span class="val" id="rVal">0.55</span><input type="range" id="retarder" min="0" max="1.2" step="0.05" value="0.55"></label>
+<label>推峰初速（m/s）<span class="val" id="pVal">1.4</span><input type="range" id="push" min="0.4" max="3" step="0.1" value="1.4"></label>
+<label>滾動阻力係數 ×10⁻³<span class="val" id="fVal">2.5</span><input type="range" id="resist" min="1" max="6" step="0.25" value="2.5"></label>
+<label>逆風（m/s）<span class="val" id="wVal">0</span><input type="range" id="wind" min="-6" max="10" step="1" value="0"></label>
+<label>模擬速度<span class="val" id="sVal">2×</span><input type="range" id="speed" min="0.5" max="5" step="0.5" value="2"></label>
+</section>
+
+<section class="card">
+<div class="btns">
+<button id="release">🚃 摘放一輛貨車</button>
+<button id="autoBtn" class="ghost">▶ 連續摘放：開</button>
+<button id="reset" class="ghost">↺ 清空分類線</button>
+</div>
+<div class="stats" style="margin-top:14px">
+<div class="stat"><b id="stCar">–</b><span>溜放中貨車速度 m/s</span></div>
+<div class="stat"><b id="stPeak">–</b><span>本輛最高速度 m/s</span></div>
+<div class="stat"><b id="stCouple">–</b><span>上次連掛速度 m/s</span></div>
+<div class="stat"><b id="stCount">0</b><span>已連掛輛數</span></div>
+<div class="stat"><b id="stSafe">–</b><span>安全連掛率（≤1.4 m/s）</span></div>
+<div class="stat"><b id="stStall">0</b><span>溜不動（停滯）次數</span></div>
+</div>
+<p id="verdict" style="color:#fbbf24;line-height:1.6"></p>
+<div class="log" id="log"></div>
+</section>
+
+<section class="card">
+<details>
+<summary><b>物理模型說明</b></summary>
+<p>貨車沿縱斷面的運動：<code>a = [g·(坡度 − 滾動阻力係數) − 空氣阻力 − 減速器制動力/質量] / (1+γ)</code>，γ≈0.06 為車輪轉動慣量等效係數。無阻力時能量守恆給出 <code>v² = v₀² + 2gΔh</code>：駝峰高約 4.8 m，自由溜放可加速到約 9 m/s（32 km/h），遠超安全連掛速度（約 1.4 m/s ≈ 5 km/h），所以必須靠減速器夾住車輪把多餘位能耗散掉。空車的單位重量阻力較大、又更受逆風影響，容易「溜不動」；重車則容易超速——自動減速器依即時速度與剩餘距離反算所需制動力。以上為教學近似模型。</p>
+</details>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之互動教學模型。坡度、阻力、減速器與安全連掛速度均為示意／教學近似，不代表任何實際調車場的設計、操作規程或安全標準。</footer>
+
+<script>
+'use strict';
+/* ---------- core model (pure, testable) ---------- */
+var G=9.81, GAMMA=0.06; /* rotational-inertia factor */
+/* Longitudinal profile: [x (m), elevation (m)] crest -> classification track */
+var PROFILE=[[0,4.8],[35,4.45],[70,3.1],[100,1.6],[135,0.55],[175,0.38],[225,0.22],[280,0.10],[340,0.0]];
+var RETARDER={x1:95,x2:140};          /* primary retarder zone */
+var SWITCH_X=165;                     /* ladder / turnout area */
+var COUPLE_X=300;                     /* front of standing cut (initial) */
+var SAFE_COUPLE=1.4;                  /* m/s teaching threshold */
+function elevationAt(x){
+  if(x<=PROFILE[0][0])return PROFILE[0][1];
+  for(var i=1;i<PROFILE.length;i++){
+    if(x<=PROFILE[i][0]){
+      var a=PROFILE[i-1],b=PROFILE[i],t=(x-a[0])/(b[0]-a[0]);
+      return a[1]+t*(b[1]-a[1]);
+    }
+  }
+  return PROFILE[PROFILE.length-1][1];
+}
+function gradeAt(x){ /* positive = downhill */
+  var h=0.5;
+  return -(elevationAt(x+h)-elevationAt(Math.max(0,x-h)))/((x+h)-Math.max(0,x-h));
+}
+/* Specific rolling resistance (per unit weight): empties resist more. */
+function resistanceCoeff(load,base){
+  var b=(base!=null?base:0.0025);
+  return load==='empty'?b*1.7:b;
+}
+function carMass(load){return load==='empty'?24000:80000;}
+/* Acceleration of a car. car:{x,v,load}; p:{resist,wind,retarderMode,retarder,target,coupleX} */
+function accelAt(car,p){
+  p=p||{};
+  var grade=gradeAt(car.x);
+  var r=resistanceCoeff(car.load,p.resist);
+  var m=carMass(car.load);
+  /* aero: F = 0.5*rho*CdA*(v+wind)^2, CdA ~ 7 m^2 (empty wagon relatively worse) */
+  var rel=car.v+(p.wind||0);
+  var aero=0.5*1.2*7*rel*Math.abs(rel)/m;
+  var ret=0;
+  if(car.x>=RETARDER.x1&&car.x<=RETARDER.x2){
+    if(p.retarderMode==='manual')ret=p.retarder||0;
+    else if(p.retarderMode==='auto')ret=autoRetarderDecel(car,p);
+  }
+  var a=(G*(grade-r)-aero)/(1+GAMMA)-ret;
+  if(car.v<=0&&a<0)a=0; /* static: won't roll backwards in this model */
+  return a;
+}
+/* Energy-based controller: choose decel in the retarder so the car exits
+   with exactly the speed that coasts (against resistance) to the target
+   coupling speed. Feedback each step, capped at maxDecel. */
+function autoRetarderDecel(car,p){
+  p=p||{};
+  var target=p.target!=null?p.target:1.2;
+  var coupleX=p.coupleX!=null?p.coupleX:COUPLE_X;
+  var r=resistanceCoeff(car.load,p.resist);
+  /* required exit speed from energy: v_exit^2 = v_t^2 + 2*g*(r*dx - dh)/(1+gamma) approx */
+  var dx=Math.max(0,coupleX-RETARDER.x2);
+  var dh=elevationAt(RETARDER.x2)-elevationAt(coupleX);
+  var vExit2=target*target+2*G*(r*dx-dh)/(1+GAMMA);
+  var vExit=Math.sqrt(Math.max(0.04,vExit2));
+  var remain=Math.max(1,RETARDER.x2-car.x);
+  /* decel needed to reach vExit by zone end, beyond natural accel */
+  var natural=(G*(gradeAt(car.x)-r))/(1+GAMMA);
+  var need=natural-(vExit*vExit-car.v*car.v)/(2*remain);
+  var maxDecel=p.maxRetarder!=null?p.maxRetarder:0.9;
+  return Math.max(0,Math.min(maxDecel,need));
+}
+/* Exact energy-conservation speed after dropping dh (no losses if r=0). */
+function theoreticalSpeed(v0,dh,r,dist){
+  var v2=v0*v0+2*G*(dh-(r||0)*(dist||0))/(1+GAMMA);
+  return v2>0?Math.sqrt(v2):0;
+}
+function classifyCoupling(v){
+  if(v<=SAFE_COUPLE)return 'safe';
+  if(v<=2.2)return 'hard';
+  return 'damaging';
+}
+/* Full roll-down simulation (RK4). Returns outcome summary. */
+function simulateRoll(opts){
+  opts=opts||{};
+  var car={x:opts.x0||0,v:opts.v0!=null?opts.v0:1.4,load:opts.load||'loaded'};
+  var p={resist:opts.resist,wind:opts.wind||0,retarderMode:opts.retarderMode||'off',
+         retarder:opts.retarder||0,target:opts.target,coupleX:opts.coupleX!=null?opts.coupleX:COUPLE_X,
+         maxRetarder:opts.maxRetarder};
+  var dt=opts.dt||0.005,t=0,peak=car.v,series=[];
+  function deriv(c){return {dx:c.v,dv:accelAt(c,p)};}
+  while(t<180){
+    if(car.x>=p.coupleX)break;
+    if(car.v<=0.001&&t>1&&accelAt(car,p)<=0)break;
+    var k1=deriv(car);
+    var k2=deriv({x:car.x+k1.dx*dt/2,v:Math.max(0,car.v+k1.dv*dt/2),load:car.load});
+    var k3=deriv({x:car.x+k2.dx*dt/2,v:Math.max(0,car.v+k2.dv*dt/2),load:car.load});
+    var k4=deriv({x:car.x+k3.dx*dt,v:Math.max(0,car.v+k3.dv*dt),load:car.load});
+    car.x+=dt*(k1.dx+2*k2.dx+2*k3.dx+k4.dx)/6;
+    car.v=Math.max(0,car.v+dt*(k1.dv+2*k2.dv+2*k3.dv+k4.dv)/6);
+    t+=dt; peak=Math.max(peak,car.v);
+    if(series.length===0||car.x-series[series.length-1].x>=5)series.push({x:car.x,v:car.v,t:t});
+  }
+  var coupled=car.x>=p.coupleX;
+  return {coupled:coupled,stalled:!coupled,couplingSpeed:coupled?car.v:null,
+          finalX:car.x,finalV:car.v,peakSpeed:peak,time:t,series:series,
+          verdict:coupled?classifyCoupling(car.v):'stalled'};
+}
+function createRng(seed){let s=(seed>>>0)||1;return function(){s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
+window.__app={elevationAt:elevationAt,gradeAt:gradeAt,resistanceCoeff:resistanceCoeff,carMass:carMass,
+  accelAt:accelAt,autoRetarderDecel:autoRetarderDecel,theoreticalSpeed:theoreticalSpeed,
+  classifyCoupling:classifyCoupling,simulateRoll:simulateRoll,createRng:createRng,
+  PROFILE:PROFILE,RETARDER:RETARDER,COUPLE_X:COUPLE_X,SAFE_COUPLE:SAFE_COUPLE,G:G};
+
+/* ---------- UI ---------- */
+var $=function(id){return document.getElementById(id);};
+var cv=$('cv'),ctx=cv&&cv.getContext?cv.getContext('2d'):null;
+var TRACKS=3,CAR_LEN=14;
+var state=null,rng=createRng(7),auto=true,releaseTimer=0,lastTs=null,carSeq=0;
+var COLORS=['#e07840','#4a90c2','#7ab648','#c2a44a','#9a6ac2','#c25a6a'];
+function reset(){
+  state={cars:[],standing:[[],[],[]],coupled:0,safe:0,stalls:0,lastCouple:null,time:0};
+  carSeq=0;rng=createRng(7);
+  $('log').innerHTML='';updateStats();draw();
+}
+function params(){
+  return {resist:+$('resist').value/1000,wind:+$('wind').value,
+          retarderMode:$('mode').value,retarder:+$('retarder').value,target:+$('target').value};
+}
+function coupleXFor(track){return COUPLE_X-state.standing[track].length*CAR_LEN;}
+function release(){
+  var loadSel=$('load').value;
+  var load=loadSel==='mixed'?(rng()<0.5?'empty':'loaded'):loadSel;
+  var track=Math.floor(rng()*TRACKS);
+  carSeq++;
+  state.cars.push({id:carSeq,x:2,v:+$('push').value,load:load,track:track,peak:+$('push').value,
+                   color:COLORS[carSeq%COLORS.length],done:false});
+}
+function logMsg(msg){
+  var el=$('log');el.innerHTML='<div>'+msg+'</div>'+el.innerHTML;
+}
+function step(dt){
+  var p=params();
+  state.time+=dt;
+  state.cars.forEach(function(car){
+    if(car.done)return;
+    var cx=coupleXFor(car.track);
+    var pp=Object.assign({},p,{coupleX:cx});
+    var sub=Math.max(1,Math.round(dt/0.01)),h=dt/sub;
+    for(var i=0;i<sub;i++){
+      car.v=Math.max(0,car.v+accelAt(car,pp)*h);
+      car.x+=car.v*h;
+      car.peak=Math.max(car.peak,car.v);
+      if(car.x>=cx)break;
+    }
+    if(car.x>=cx){
+      car.done=true;car.x=cx;
+      state.coupled++;state.lastCouple=car.v;
+      var verdict=classifyCoupling(car.v);
+      if(verdict==='safe')state.safe++;
+      state.standing[car.track].push(car);
+      logMsg((verdict==='safe'?'✅':verdict==='hard'?'⚠️':'💥')+' #'+car.id+' '+(car.load==='empty'?'空車':'重車')+
+        ' → 分類線 '+(car.track+1)+'，連掛速度 '+car.v.toFixed(2)+' m/s（'+(car.v*3.6).toFixed(1)+' km/h）'+
+        (verdict==='safe'?'安全':verdict==='hard'?'偏硬，可能損傷貨物':'猛烈撞擊！車鉤/貨物受損'));
+    }else if(car.v<=0.01&&accelAt(car,pp)<=0&&car.x>20){
+      car.done=true;state.stalls++;
+      logMsg('🛑 #'+car.id+' '+(car.load==='empty'?'空車':'重車')+' 在 '+car.x.toFixed(0)+' m 處溜不動了，需要機車進去推。');
+    }
+  });
+  state.cars=state.cars.filter(function(c){return !c.done;});
+  if(auto){
+    releaseTimer-=dt;
+    var clear=!state.cars.some(function(c){return c.x<45;});
+    if(releaseTimer<=0&&clear){release();releaseTimer=2.2;}
+  }
+}
+function px(x){return 30+x/345*(cv.width-60);}
+function pyProfile(elev){return 210-elev*30;}
+function drawCar(x,y,w,h,color,label){
+  ctx.fillStyle=color;ctx.fillRect(x-w/2,y-h,w,h);
+  ctx.fillStyle='#0e0a05';
+  ctx.beginPath();ctx.arc(x-w/3,y+3,4,0,6.2832);ctx.arc(x+w/3,y+3,4,0,6.2832);ctx.fill();
+  if(label){ctx.fillStyle='#fff';ctx.font='11px sans-serif';ctx.textAlign='center';ctx.fillText(label,x,y-h/2+4);ctx.textAlign='left';}
+}
+function draw(){
+  if(!ctx||!state)return;
+  var W=cv.width,H=cv.height;
+  ctx.fillStyle='#100c07';ctx.fillRect(0,0,W,H);
+  /* profile ground */
+  ctx.beginPath();ctx.moveTo(px(0),pyProfile(elevationAt(0)));
+  for(var x=0;x<=340;x+=4)ctx.lineTo(px(x),pyProfile(elevationAt(x)));
+  ctx.lineTo(px(340),240);ctx.lineTo(px(0),240);ctx.closePath();
+  ctx.fillStyle='#2c2113';ctx.fill();
+  ctx.strokeStyle='#f59e0b';ctx.lineWidth=2;ctx.beginPath();
+  for(var x2=0;x2<=340;x2+=4){var X=px(x2),Y=pyProfile(elevationAt(x2));x2===0?ctx.moveTo(X,Y):ctx.lineTo(X,Y);}
+  ctx.stroke();
+  /* retarder zone */
+  ctx.fillStyle='rgba(239,68,68,.28)';
+  ctx.fillRect(px(RETARDER.x1),pyProfile(elevationAt(RETARDER.x1))-34,px(RETARDER.x2)-px(RETARDER.x1),40);
+  ctx.fillStyle='#fca5a5';ctx.font='bold 13px sans-serif';
+  ctx.fillText('減速器 RETARDER',px(RETARDER.x1)-8,pyProfile(elevationAt(RETARDER.x1))-42);
+  ctx.fillStyle='#fbbf24';ctx.fillText('駝峰 HUMP '+elevationAt(0).toFixed(1)+'m',px(0),pyProfile(elevationAt(0))-46);
+  ctx.fillStyle='#cbb99c';ctx.fillText('道岔群',px(SWITCH_X)-14,pyProfile(elevationAt(SWITCH_X))-40);
+  ctx.fillText('連掛點',px(COUPLE_X)-16,pyProfile(0)-46);
+  /* rolling cars on profile */
+  state.cars.forEach(function(car){
+    drawCar(px(car.x),pyProfile(elevationAt(car.x))-2,34,20,car.color,'#'+car.id);
+    ctx.fillStyle='#fff';ctx.font='12px sans-serif';ctx.textAlign='center';
+    ctx.fillText(car.v.toFixed(1)+' m/s',px(car.x),pyProfile(elevationAt(car.x))-30);ctx.textAlign='left';
+  });
+  /* classification tracks (plan view) */
+  ctx.fillStyle='#cbb99c';ctx.font='bold 14px sans-serif';ctx.fillText('分類線（俯視）',30,282);
+  for(var t=0;t<TRACKS;t++){
+    var y=318+t*48;
+    ctx.strokeStyle='#6b5433';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(px(120),y);ctx.lineTo(px(340),y);ctx.stroke();
+    ctx.fillStyle='#cbb99c';ctx.font='13px sans-serif';ctx.fillText('線 '+(t+1),px(120)-34,y+4);
+    state.standing[t].forEach(function(car,i){
+      drawCar(px(COUPLE_X-i*CAR_LEN),y-2,32,18,car.color,'#'+car.id);
+    });
+    state.cars.forEach(function(car){
+      if(car.track!==t||car.x<120)return;
+      var blend=Math.min(1,(car.x-120)/60);
+      drawCar(px(car.x),y-2,32,18,car.color,'#'+car.id);
+    });
+  }
+}
+function updateStats(){
+  if(!state)return;
+  var cur=state.cars[0];
+  $('stCar').textContent=cur?cur.v.toFixed(2):'–';
+  $('stPeak').textContent=cur?cur.peak.toFixed(2):'–';
+  $('stCouple').textContent=state.lastCouple!=null?state.lastCouple.toFixed(2):'–';
+  $('stCount').textContent=state.coupled;
+  $('stSafe').textContent=state.coupled?Math.round(100*state.safe/state.coupled)+'%':'–';
+  $('stStall').textContent=state.stalls;
+  $('verdict').textContent=
+    $('mode').value==='off'?'⚠️ 減速器關閉：貨車將以接近自由溜放的速度撞上車列，觀察連掛速度有多誇張。':
+    $('mode').value==='manual'?'手動模式：重車與空車需要的制動力不同，同一強度很難兩全——這正是自動化減速器的價值。':
+    '自動模式：減速器依能量反算制動力，目標是讓每輛車都以約 '+$('target').value+' m/s 輕輕連掛。';
+}
+function frame(ts){
+  if(lastTs===null)lastTs=ts;
+  var dt=Math.min(0.05,(ts-lastTs)/1000)*(+$('speed').value);lastTs=ts;
+  if(state){step(dt);draw();updateStats();}
+  if(window.requestAnimationFrame)window.requestAnimationFrame(frame);
+}
+function bindLabel(id,label,fmt){var el=$(id);var upd=function(){$(label).textContent=fmt(el.value);};el.addEventListener('input',upd);upd();}
+bindLabel('target','tVal',function(v){return (+v).toFixed(1);});
+bindLabel('retarder','rVal',function(v){return (+v).toFixed(2);});
+bindLabel('push','pVal',function(v){return (+v).toFixed(1);});
+bindLabel('resist','fVal',function(v){return (+v).toFixed(2);});
+bindLabel('wind','wVal',function(v){return v;});
+bindLabel('speed','sVal',function(v){return (+v)+'×';});
+$('release').addEventListener('click',release);
+$('autoBtn').addEventListener('click',function(){auto=!auto;this.textContent='▶ 連續摘放：'+(auto?'開':'關');});
+$('reset').addEventListener('click',reset);
+$('mode').addEventListener('change',updateStats);
+reset();release();
+if(window.requestAnimationFrame)window.requestAnimationFrame(frame);
+</script>
+</body>
+</html>
